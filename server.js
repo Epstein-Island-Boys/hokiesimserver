@@ -29,8 +29,9 @@ const CLOSE = { VERSION: 4000, FULL: 4001, IP_CAP: 4002, PROTOCOL: 4003, IDLE: 4
 const SNAPSHOT_MS = 100;
 const WHERE_MS = 2000;
 const NEAREST_CAP = 60; // max players per snapshot (nearest first) once the server is busy
+const HITS = new Set(['punchR', 'punchL', 'hook', 'kick', 'stomp']);
 const HISTORY_MAX = 30;
-const EMOTES = new Set(['stop', 'wave', 'gobble', 'cheer', 'point', 'dance', 'sit', 'bench']);
+const EMOTES = new Set(['stop', 'wave', 'gobble', 'cheer', 'point', 'dance', 'sit', 'bench', 'punchR', 'punchL', 'hook', 'kick', 'stomp', 'hit', 'down']);
 
 const BOOT_EPOCH = Date.now();
 const BOOT_ID = BOOT_EPOCH.toString(36);
@@ -216,6 +217,28 @@ function onJson(p, m) {
       p.look = m.look; p.name = sanitizeName(m.name);
       if (p.visible) broadcast({ t: 'profile', id: p.id, look: p.look, name: p.name }, p);
       return;
+    }
+    case 'hit': {
+      // melee: validate and forward to the victim only; the victim's client plays the reaction.
+      if (!p.visible || !allow(p, 'hit', 180, 3)) return;
+      const v = players.get(m.to);
+      if (!v || v === p || !v.visible || !HITS.has(m.k)) return;
+      const a = p.state, b = v.state;
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 5 || Math.abs(a.y - b.y) > 3 || b.ride !== 0 || b.sky !== 0) return;
+      const now = Date.now();
+      const down = now < (v.downUntil || 0);
+      if (m.k === 'stomp') {
+        if (!down) return;
+        v.downUntil = Math.min(v.downUntil + 700, v.downStart + 4500);
+        return send(v, { t: 'hit', from: p.id, k: m.k, kd: true, dur: v.downUntil - now });
+      }
+      if (down) return; // can't punch someone who is already on the floor
+      if (now < (v.immuneUntil || 0)) return send(v, { t: 'hit', from: p.id, k: m.k, kd: false, dur: 0 });
+      if (now - (v.lastHit || 0) > 2500) v.hits = 0;
+      v.lastHit = now; v.hits = (v.hits || 0) + 1;
+      const kd = m.k === 'hook' || m.k === 'kick' || v.hits >= 3;
+      if (kd) { v.hits = 0; v.downStart = now; v.downUntil = now + 2600; v.immuneUntil = v.downUntil + 1800; }
+      return send(v, { t: 'hit', from: p.id, k: m.k, kd, dur: kd ? 2600 : 0 });
     }
     default: return; // stat + mini-game messages are ignored
   }

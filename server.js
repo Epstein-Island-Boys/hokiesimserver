@@ -31,7 +31,7 @@ const WHERE_MS = 2000;
 const NEAREST_CAP = 60; // max players per snapshot (nearest first) once the server is busy
 const HITS = new Set(['punchR', 'punchL', 'hook', 'kick', 'stomp']);
 const HISTORY_MAX = 30;
-const EMOTES = new Set(['stop', 'wave', 'gobble', 'cheer', 'point', 'dance', 'sit', 'bench', 'punchR', 'punchL', 'hook', 'kick', 'stomp', 'hit', 'down']);
+const EMOTES = new Set(['stop', 'wave', 'gobble', 'cheer', 'point', 'dance', 'sit', 'bench', 'punchR', 'punchL', 'hook', 'kick', 'stomp', 'hit', 'down', 'guard', 'fly', 'die', 'downB', 'downC']);
 
 const BOOT_EPOCH = Date.now();
 const BOOT_ID = BOOT_EPOCH.toString(36);
@@ -217,6 +217,9 @@ function onJson(p, m) {
       p.look = m.look; p.name = sanitizeName(m.name);
       if (p.visible) broadcast({ t: 'profile', id: p.id, look: p.look, name: p.name }, p);
       return;
+    }
+    case 'blk': { // victim blocked a blow: cancel any knockdown the server counted for it
+      p.downUntil = 0; p.immuneUntil = 0; p.hits = 0; return;
     }
     case 'hit': {
       // melee: validate and forward to the victim only; the victim's client plays the reaction.

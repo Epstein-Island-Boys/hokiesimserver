@@ -228,7 +228,7 @@ function onJson(p, m) {
         && Math.abs(m.x) < 5000 && Math.abs(m.z) < 5000 && Math.abs(m.v) < 90;
       if (!ok) return;
       if (!p.cars.has(m.i) && p.cars.size >= 3) { const old = p.cars.keys().next().value; p.cars.delete(old); broadcast({ t: 'car', from: p.id, i: old, gone: 1 }, p); }
-      const car = { t: 'car', from: p.id, i: m.i, k: m.k, s: m.s, x: m.x, z: m.z, y: m.y, v: m.v, d: m.d ? 1 : 0, p: m.p ? 1 : 0 };
+      const car = { t: 'car', from: p.id, i: m.i, k: m.k, s: m.s, x: m.x, z: m.z, y: m.y, v: m.v, d: m.d ? 1 : 0, p: m.p ? 1 : 0, sl: Number.isInteger(m.sl) ? m.sl : -1 };
       p.cars.set(m.i, car);
       broadcast(car, p);
       return;
@@ -240,6 +240,14 @@ function onJson(p, m) {
       // melee: validate and forward to the victim only; the victim's client plays the reaction.
       if (!p.visible || !allow(p, 'hit', 180, 3)) return;
       const v = players.get(m.to);
+      if (m.k === 'car') { // run over by a vehicle
+        if (!v || v === p || !v.visible || !Number.isFinite(m.lx) || !Number.isFinite(m.lz)) return;
+        const a = p.state, b = v.state, nowc = Date.now();
+        if (Math.hypot(a.x - b.x, a.z - b.z) > 8 || b.ride !== 0 || b.sky !== 0 || nowc < (v.downUntil || 0) || nowc < (v.immuneUntil || 0)) return;
+        v.downStart = nowc; v.downUntil = nowc + 3000; v.immuneUntil = v.downUntil + 1500; v.hits = 0;
+        const cl = (n) => Math.max(-18, Math.min(18, n));
+        return send(v, { t: 'hit', from: p.id, k: 'car', kd: true, dur: 3000, lx: cl(m.lx), lz: cl(m.lz) });
+      }
       if (!v || v === p || !v.visible || !HITS.has(m.k)) return;
       const a = p.state, b = v.state;
       if (Math.hypot(a.x - b.x, a.z - b.z) > 5 || Math.abs(a.y - b.y) > 3 || b.ride !== 0 || b.sky !== 0) return;

@@ -243,7 +243,7 @@ function onJson(p, m) {
       if (m.k === 'car') { // run over by a vehicle
         if (!v || v === p || !v.visible || !Number.isFinite(m.lx) || !Number.isFinite(m.lz)) return;
         const a = p.state, b = v.state, nowc = Date.now();
-        if (Math.hypot(a.x - b.x, a.z - b.z) > 8 || b.ride !== 0 || b.sky !== 0 || nowc < (v.downUntil || 0) || nowc < (v.immuneUntil || 0)) return;
+        if (Math.hypot(a.x - b.x, a.z - b.z) > 8 || b.sky !== 0 || nowc < (v.downUntil || 0) || nowc < (v.immuneUntil || 0)) return;
         v.downStart = nowc; v.downUntil = nowc + 3000; v.immuneUntil = v.downUntil + 1500; v.hits = 0;
         const cl = (n) => Math.max(-18, Math.min(18, n));
         return send(v, { t: 'hit', from: p.id, k: 'car', kd: true, dur: 3000, lx: cl(m.lx), lz: cl(m.lz) });

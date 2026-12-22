@@ -165,6 +165,7 @@ function onJoin(p, m) {
     chat: true, emote: true, stats: false, kick: false,
   });
   send(p, { t: 'history', lines: history });
+  for (const o of players.values()) if (o !== p && o.cars) for (const car of o.cars.values()) send(p, car);
   broadcastCount();
 }
 
@@ -218,6 +219,20 @@ function onJson(p, m) {
       if (p.visible) broadcast({ t: 'profile', id: p.id, look: p.look, name: p.name }, p);
       return;
     }
+    case 'car': { // a player's car: relay to everyone, remember it so late joiners see it
+      if (!allow(p, 'car', 35, 6)) return;
+      if (!Number.isInteger(m.i)) return;
+      if (!p.cars) p.cars = new Map();
+      if (m.gone) { if (p.cars.delete(m.i)) broadcast({ t: 'car', from: p.id, i: m.i, gone: 1 }, p); return; }
+      const ok = (typeof m.k === 'number' || (typeof m.k === 'string' && m.k.length < 24)) && [m.s, m.x, m.z, m.y, m.v].every(Number.isFinite)
+        && Math.abs(m.x) < 5000 && Math.abs(m.z) < 5000 && Math.abs(m.v) < 90;
+      if (!ok) return;
+      if (!p.cars.has(m.i) && p.cars.size >= 3) { const old = p.cars.keys().next().value; p.cars.delete(old); broadcast({ t: 'car', from: p.id, i: old, gone: 1 }, p); }
+      const car = { t: 'car', from: p.id, i: m.i, k: m.k, s: m.s, x: m.x, z: m.z, y: m.y, v: m.v, d: m.d ? 1 : 0, p: m.p ? 1 : 0 };
+      p.cars.set(m.i, car);
+      broadcast(car, p);
+      return;
+    }
     case 'blk': { // victim blocked a blow: cancel any knockdown the server counted for it
       p.downUntil = 0; p.immuneUntil = 0; p.hits = 0; return;
     }
@@ -253,6 +268,7 @@ function onClose(p) {
   if (n <= 1) perIp.delete(p.ip); else perIp.set(p.ip, n - 1);
   if (!p.joined) return;
   players.delete(p.id);
+  if (p.cars) for (const i of p.cars.keys()) broadcast({ t: 'car', from: p.id, i, gone: 1 });
   if (p.visible) broadcast({ t: 'leave', id: p.id });
   broadcastCount();
 }

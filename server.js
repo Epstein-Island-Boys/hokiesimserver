@@ -76,6 +76,14 @@ const onlineCount = () => players.size;
 function send(p, obj) {
   if (p.ws.readyState === 1) { try { p.ws.send(JSON.stringify(obj)); } catch { /* ignore */ } }
 }
+const seats = new Map(); // "ownerId:carId" -> Set of passenger ids
+function leaveSeat(p) {
+  if (!p.seat) return;
+  const set = seats.get(p.seat);
+  if (set) { set.delete(p.id); if (!set.size) seats.delete(p.seat); }
+  p.seat = null;
+  broadcast({ t: 'seat', id: p.id, on: 0 });
+}
 function broadcast(obj, except) {
   const msg = JSON.stringify(obj);
   for (const p of players.values()) {
@@ -166,6 +174,8 @@ function onJoin(p, m) {
   });
   send(p, { t: 'history', lines: history });
   for (const o of players.values()) if (o !== p && o.cars) for (const car of o.cars.values()) send(p, car);
+  for (const o of players.values()) if (o !== p && o.wpn === 'knife') send(p, { t: 'wpn', id: o.id, w: 'knife' });
+  for (const [key, set] of seats) for (const id of set) { const [to, i] = key.split(':').map(Number); send(p, { t: 'seat', id, to, i, on: 1 }); }
   broadcastCount();
 }
 
@@ -219,16 +229,46 @@ function onJson(p, m) {
       if (p.visible) broadcast({ t: 'profile', id: p.id, look: p.look, name: p.name }, p);
       return;
     }
+    case 'wpn': {
+      if (!allow(p, 'wpn', 4, 6)) return;
+      p.wpn = m.w === 'knife' ? 'knife' : 'fists';
+      return broadcast({ t: 'wpn', id: p.id, w: p.wpn }, p);
+    }
+    case 'died': {
+      if (!allow(p, 'died', 1, 2) || !players.has(m.by)) return;
+      p.downUntil = Date.now() + 5000; p.immuneUntil = p.downUntil + 4000; p.hits = 0;
+      return broadcast({ t: 'died', id: p.id, by: m.by }, p);
+    }
+    case 'seat': { // ride along in another player's car (one driver + passengers)
+      if (!allow(p, 'seat', 5, 8)) return;
+      if (m.leave) return leaveSeat(p);
+      const o = players.get(m.to), car = o && o !== p && o.cars && o.cars.get(m.i);
+      if (!car) return;
+      const key = o.id + ':' + m.i;
+      const set = seats.get(key) || new Set();
+      if (set.size >= car.c - 1) return send(p, { t: 'seat', id: p.id, to: o.id, i: m.i, on: 0, full: 1 });
+      leaveSeat(p);
+      seats.set(key, set); set.add(p.id); p.seat = key;
+      return broadcast({ t: 'seat', id: p.id, to: o.id, i: m.i, on: 1 });
+    }
     case 'car': { // a player's car: relay to everyone, remember it so late joiners see it
       if (!allow(p, 'car', 35, 6)) return;
       if (!Number.isInteger(m.i)) return;
+      if (m.take) { // drive off in a car another player left parked and empty
+        const o = players.get(m.from), car = o && o !== p && o.cars && o.cars.get(m.i);
+        if (!car || car.d || (seats.get(o.id + ':' + m.i) || new Set()).size) return;
+        o.cars.delete(m.i);
+        broadcast({ t: 'car', from: o.id, i: m.i, gone: 1 }, o);
+        send(o, { t: 'car', from: o.id, i: m.i, gone: 1, mine: 1 });
+        return;
+      }
       if (!p.cars) p.cars = new Map();
       if (m.gone) { if (p.cars.delete(m.i)) broadcast({ t: 'car', from: p.id, i: m.i, gone: 1 }, p); return; }
       const ok = (typeof m.k === 'number' || (typeof m.k === 'string' && m.k.length < 24)) && [m.s, m.x, m.z, m.y, m.v].every(Number.isFinite)
         && Math.abs(m.x) < 5000 && Math.abs(m.z) < 5000 && Math.abs(m.v) < 90;
       if (!ok) return;
       if (!p.cars.has(m.i) && p.cars.size >= 3) { const old = p.cars.keys().next().value; p.cars.delete(old); broadcast({ t: 'car', from: p.id, i: old, gone: 1 }, p); }
-      const car = { t: 'car', from: p.id, i: m.i, k: m.k, s: m.s, x: m.x, z: m.z, y: m.y, v: m.v, d: m.d ? 1 : 0, p: m.p ? 1 : 0, sl: Number.isInteger(m.sl) ? m.sl : -1 };
+      const car = { t: 'car', from: p.id, i: m.i, k: m.k, s: m.s, x: m.x, z: m.z, y: m.y, v: m.v, d: m.d ? 1 : 0, p: m.p ? 1 : 0, sl: Number.isInteger(m.sl) ? m.sl : -1, c: m.c === 2 ? 2 : 4 };
       p.cars.set(m.i, car);
       broadcast(car, p);
       return;
@@ -246,6 +286,7 @@ function onJson(p, m) {
         if (Math.hypot(a.x - b.x, a.z - b.z) > 8 || b.sky !== 0 || nowc < (v.downUntil || 0) || nowc < (v.immuneUntil || 0)) return;
         v.downStart = nowc; v.downUntil = nowc + 3000; v.immuneUntil = v.downUntil + 1500; v.hits = 0;
         const cl = (n) => Math.max(-18, Math.min(18, n));
+        broadcast({ t: 'launch', id: v.id, lx: cl(m.lx), lz: cl(m.lz) }, v); // so everyone sees the same throw
         return send(v, { t: 'hit', from: p.id, k: 'car', kd: true, dur: 3000, lx: cl(m.lx), lz: cl(m.lz) });
       }
       if (!v || v === p || !v.visible || !HITS.has(m.k)) return;
@@ -256,15 +297,16 @@ function onJson(p, m) {
       if (m.k === 'stomp') {
         if (!down) return;
         v.downUntil = Math.min(v.downUntil + 700, v.downStart + 4500);
-        return send(v, { t: 'hit', from: p.id, k: m.k, kd: true, dur: v.downUntil - now });
+        return send(v, { t: 'hit', from: p.id, k: m.k, kd: true, dur: v.downUntil - now, w: m.w === 'knife' ? 'knife' : 'fists' });
       }
       if (down) return; // can't punch someone who is already on the floor
-      if (now < (v.immuneUntil || 0)) return send(v, { t: 'hit', from: p.id, k: m.k, kd: false, dur: 0 });
+      if (now < (v.immuneUntil || 0)) return send(v, { t: 'hit', from: p.id, k: m.k, kd: false, dur: 0, w: m.w === 'knife' ? 'knife' : 'fists' });
       if (now - (v.lastHit || 0) > 2500) v.hits = 0;
       v.lastHit = now; v.hits = (v.hits || 0) + 1;
       const kd = m.k === 'hook' || m.k === 'kick' || v.hits >= 3;
       if (kd) { v.hits = 0; v.downStart = now; v.downUntil = now + 2600; v.immuneUntil = v.downUntil + 1800; }
-      return send(v, { t: 'hit', from: p.id, k: m.k, kd, dur: kd ? 2600 : 0 });
+      if (kd) { const dd = Math.hypot(b.x - a.x, b.z - a.z) || 1; broadcast({ t: 'launch', id: v.id, lx: (b.x - a.x) / dd * 4.8, lz: (b.z - a.z) / dd * 4.8 }, v); }
+      return send(v, { t: 'hit', from: p.id, k: m.k, kd, dur: kd ? 2600 : 0, w: m.w === 'knife' ? 'knife' : 'fists' });
     }
     default: return; // stat + mini-game messages are ignored
   }
@@ -276,6 +318,8 @@ function onClose(p) {
   if (n <= 1) perIp.delete(p.ip); else perIp.set(p.ip, n - 1);
   if (!p.joined) return;
   players.delete(p.id);
+  leaveSeat(p);
+  for (const [key, set] of seats) if (key.startsWith(p.id + ':')) { for (const id of set) { const q = players.get(id); if (q) q.seat = null; } seats.delete(key); }
   if (p.cars) for (const i of p.cars.keys()) broadcast({ t: 'car', from: p.id, i, gone: 1 });
   if (p.visible) broadcast({ t: 'leave', id: p.id });
   broadcastCount();
